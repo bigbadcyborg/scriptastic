@@ -55,7 +55,111 @@ function Login() {
       </DeskFrame>
     );
   }
-  return needsFirstAdmin ? <FirstAdminForm /> : <SignInForm />;
+  return needsFirstAdmin ? <FirstAdminForm /> : <ReturningVisitor />;
+}
+
+/**
+ * Sign in, or register. Registration is self-service: a confirmed address is
+ * what opens an account, so the two live behind one toggle rather than the
+ * sign-in-only page this used to be.
+ */
+function ReturningVisitor() {
+  const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
+
+  return mode === "sign-in" ? (
+    <SignInForm onSwitch={() => setMode("sign-up")} />
+  ) : (
+    <SignUpForm onSwitch={() => setMode("sign-in")} />
+  );
+}
+
+function SwitchModeLine({
+  prompt,
+  action,
+  onSwitch,
+}: {
+  prompt: string;
+  action: string;
+  onSwitch: () => void;
+}) {
+  return (
+    <p className="mt-6 text-sm text-muted">
+      {prompt}{" "}
+      <button
+        type="button"
+        onClick={onSwitch}
+        className="font-medium text-accent underline underline-offset-4 hover:opacity-80"
+      >
+        {action}
+      </button>
+    </p>
+  );
+}
+
+function SignUpForm({ onSwitch }: { onSwitch: () => void }) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setPending(true);
+    try {
+      const address = await signUpWithPassword(name, email, password);
+      setSentTo(address);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  // Sign-up does not sign you in: `requireEmailVerification` holds the account
+  // closed until the link is followed, so the honest next step is the inbox.
+  if (sentTo) {
+    return (
+      <DeskFrame>
+        <p className="text-xs font-medium tracking-widest text-faint uppercase">Check your email</p>
+        <h2 className="mt-2 font-serif text-3xl leading-tight font-medium text-balance">
+          Confirm {sentTo}
+        </h2>
+        <p className="mt-3 max-w-prose text-sm leading-6 text-muted">
+          We sent a link to that address. Follow it within the hour and the desk opens. Nothing is
+          usable until you do.
+        </p>
+        <SwitchModeLine prompt="Already confirmed?" action="Sign in" onSwitch={onSwitch} />
+      </DeskFrame>
+    );
+  }
+
+  return (
+    <DeskFrame>
+      <p className="text-xs font-medium tracking-widest text-faint uppercase">Create an account</p>
+      <h2 className="mt-2 font-serif text-3xl leading-tight font-medium">Pull up a chair</h2>
+      <p className="mt-3 max-w-prose text-sm leading-6 text-muted">
+        Confirm your email address and the desk is yours.
+      </p>
+      <AuthForm
+        name={name}
+        email={email}
+        password={password}
+        pending={pending}
+        error={error}
+        submitLabel="Create account"
+        showName
+        passwordAutoComplete="new-password"
+        onName={setName}
+        onEmail={setEmail}
+        onPassword={setPassword}
+        onSubmit={onSubmit}
+      />
+      <SwitchModeLine prompt="Already have an account?" action="Sign in" onSwitch={onSwitch} />
+    </DeskFrame>
+  );
 }
 
 function FirstAdminForm() {
@@ -103,7 +207,7 @@ function FirstAdminForm() {
   );
 }
 
-function SignInForm() {
+function SignInForm({ onSwitch }: { onSwitch: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -126,7 +230,7 @@ function SignInForm() {
       <p className="text-xs font-medium tracking-widest text-faint uppercase">Sign in</p>
       <h2 className="mt-2 font-serif text-3xl leading-tight font-medium">Welcome back</h2>
       <p className="mt-3 max-w-prose text-sm leading-6 text-muted">
-        An administrator creates every account. There is no public registration.
+        Sign in with the address you confirmed.
       </p>
       <AuthForm
         email={email}
@@ -140,6 +244,7 @@ function SignInForm() {
         onPassword={setPassword}
         onSubmit={onSubmit}
       />
+      <SwitchModeLine prompt="No account yet?" action="Create one" onSwitch={onSwitch} />
     </DeskFrame>
   );
 }
@@ -233,6 +338,36 @@ function AuthForm({
       </button>
     </form>
   );
+}
+
+/**
+ * Register, and return the address the confirmation went to.
+ *
+ * No token is stored and no redirect happens, unlike sign-in: with
+ * `requireEmailVerification` the account cannot be used until the emailed link
+ * is followed, so the caller shows the "check your email" state instead.
+ */
+async function signUpWithPassword(name: string, email: string, password: string) {
+  const address = email.trim().toLowerCase();
+  const response = await fetch("/api/auth/sign-up/email", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: name.trim(), email: address, password }),
+  });
+
+  if (!response.ok) {
+    let message = "That account could not be created.";
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message) message = body.message;
+    } catch {
+      /* keep the quiet message */
+    }
+    throw new Error(message);
+  }
+
+  return address;
 }
 
 async function signInWithPassword(email: string, password: string) {
